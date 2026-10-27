@@ -46,6 +46,17 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # -------------------------------------------------------------
+# LOGIC PHÂN NHÓM MÁY VÀ KHỞI TẠO FILE EXCEL
+# -------------------------------------------------------------
+def get_machine_group(m_code):
+    suffix = m_code.split('-')[-1] if '-' in str(m_code) else str(m_code)
+    if 'WC' in suffix.upper(): return 'WC'
+    if len(suffix) >= 2:
+        char = suffix[1].upper()
+        if char == 'M': return 'Phay'
+        if char == 'T': return 'Tiện'
+        if char == 'G': return 'Mài'
+    return 'Khác'
 
 @st.cache_data(show_spinner=False, ttl=600) 
 def fetch_excel_from_url(gsheet_url_param):
@@ -115,7 +126,6 @@ MACHINE_DETAILS = {
 }
 
 def parse_gantt_dates(val, ref_year):
-    # CHỐT CHẶN 1: Ép kiểu nếu vô tình nhận phải Series do cột trùng lặp
     if isinstance(val, pd.Series): 
         val = val.iloc[0]
         
@@ -183,7 +193,6 @@ def load_and_preprocess_data(file_source_bytes, ref_dt_str):
             df = pd.read_excel(xls, sheet_name=sname, header=h_idx)
             df.columns = [str(c).replace('\n', ' ').strip() for c in df.columns]
             
-            # CHỐT CHẶN 2 (QUAN TRỌNG NHẤT): Loại bỏ cột trùng lặp để xử lý tận gốc lỗi Series Truth Value
             new_cols = []
             seen = {}
             for c in df.columns:
@@ -194,7 +203,6 @@ def load_and_preprocess_data(file_source_bytes, ref_dt_str):
                     new_cols.append(f"{c}_dup{seen[c]}")
                     seen[c] += 1
             df.columns = new_cols
-            # -------------------------------------------------------------
             
             date_col = next((col for col in df.columns if 'start & end' in col.lower()), None)
             if date_col and 'Machine Name' in df.columns:
@@ -234,7 +242,6 @@ def load_and_preprocess_data(file_source_bytes, ref_dt_str):
     res['Còn (ngày)'] = (res['Hạn áp dụng'] - ref_dt_val).dt.days
     
     def classify_risk(row):
-        # CHỐT CHẶN 3: Xử lý an toàn khi DataFrame có nguy cơ sinh ra Series trong df.apply
         status = row.get('Status', '')
         if isinstance(status, pd.Series): status = status.iloc[0]
         if str(status).strip().lower() in ['done', 'services']: return 'Đã xong / GC ngoài'
@@ -262,9 +269,7 @@ def load_and_preprocess_data(file_source_bytes, ref_dt_str):
     return res, free_dates, dynamic_notes
 
 # =============================================================
-# TV FULL HD — thêm ?tv=1 vào địa chỉ ứng dụng để trình chiếu.
-# Dependencies: streamlit>=1.37, pandas, plotly>=5.24,
-#               requests, openpyxl, xlrd, tzdata
+# TV FULL HD — CHẾ ĐỘ TRÌNH CHIẾU
 # =============================================================
 import html
 import json
@@ -298,7 +303,6 @@ def tv_text(value):
     return html.escape(str(value))
 
 def tv_snapshot(url):
-    # Gọi bản gốc, bỏ cache 10 phút để nhận dữ liệu mới đúng lịch TV.
     data, error = fetch_excel_from_url.__wrapped__(url)
     if error:
         raise ValueError(error)
@@ -308,7 +312,6 @@ def tv_snapshot(url):
         raise ValueError('File rỗng hoặc không đọc được các sheet kế hoạch.')
     return dict(df=frame, free=free, notes=notes, updated=now, ref=now.date())
 
-# Heatmap cuốn chiếu: 1 quá hạn + 15 khoảng hai ngày + 1 xa hạn + 1 thiếu hạn.
 def heat_bucket(days):
     if pd.isna(days): return 17
     if days < 0: return 0
@@ -334,7 +337,6 @@ def rolling_heat_html(frame, reference, tv=False):
     counts = heat_counts(frame, reference)
     base = pd.Timestamp(reference).normalize()
     labels = ['Quá hạn'] + [(base+pd.Timedelta(days=2*i)).strftime('%d/%m') for i in range(15)] + ['≥30 ngày','Thiếu hạn']
-    # Nội suy cam → xanh lá trực tiếp, không có dải vàng hoặc xanh lam riêng.
     orange, green = (249,115,22), (34,197,94)
     colors = ['#ef4444'] + ['#'+''.join(f'{round(a+(b-a)*i/14):02x}' for a,b in zip(orange,green)) for i in range(15)] + ['#22c55e','#94a3b8']
     style = '''<style>
@@ -392,7 +394,6 @@ def tv_document(snapshot, error=''):
             paper_bgcolor='white',plot_bgcolor='white')
         fig.update_xaxes(automargin=True)
         fig.update_yaxes(automargin=True)
-        # Chú giải nằm ngoài vùng vẽ, không đè nhãn trục hoặc bị cắt mép.
         legends = []
         seen = set()
         for trace in fig.data:
@@ -431,9 +432,7 @@ def tv_document(snapshot, error=''):
         fig.update_traces(textposition='inside',textfont_size=28)
         chart('Phân bổ đơn hàng theo Khách hàng & Mức rủi ro',fig)
         rc=counts.rename_axis('Mức rủi ro').reset_index(name='Số lượng')
-        fig=px.pie(rc,values='Số lượng',names='Mức rủi ro',color='Mức rủi ro',hole=.55,
-            color_discrete_map=TV_COLORS,category_orders={'Mức rủi ro':risks})
-        fig = px.pie(rc,values='Số lượng',names='Mức rủi ro',color='Mức rủi ro',hole=0.55,color_discrete_map=TV_COLORS, category_orders={'Mức rủi ro': risks})
+        fig=px.pie(rc,values='Số lượng',names='Mức rủi ro',color='Mức rủi ro',hole=0.55,color_discrete_map=TV_COLORS, category_orders={'Mức rủi ro': risks})
         fig.update_traces(
             sort=False,
             textinfo='percent+value',
@@ -443,7 +442,6 @@ def tv_document(snapshot, error=''):
         )
         chart('Tỷ lệ phân bổ rủi ro tổng thể', fig)
 
-        chart('Tỷ lệ phân bổ rủi ro tổng thể',fig)
         qty=pd.to_numeric(df['Qty'],errors='coerce').fillna(0)
         for title,series,color in [
             ('Pareto — Số đơn hàng (MQL) theo khách hàng',df.groupby('Customer').size(),'#3b82f6'),
@@ -499,7 +497,6 @@ def tv_document(snapshot, error=''):
             cards.append(f'<div class="machine" style="border-left:8px solid {edge}"><header><b>{machine}</b><span style="color:{edge}">{badge}</span></header><small>Đang chạy:</small><div class="mql">{mql}</div><div>{details}</div><footer>Đợi: <b>{waiting}</b> lệnh · <span style="color:#3b82f6">Rảnh: {tv_text(free)}</span></footer><em>{tv_text(note) if note else ""}</em></div>')
         add(f'Trạng thái Máy & Dự kiến rảnh máy — Nhóm {start//6+1}','<div class="grid">'+''.join(cards)+'</div>')
 
-    # Khối #11 chỉ giữ trong chế độ máy tính.
     updated=snapshot['updated'].strftime('%d/%m/%Y %H:%M')
     status='Cập nhật thành công: '+updated+' · Ngày phân tích: '+snapshot['ref'].strftime('%d/%m/%Y')
     if error: status+=' · Chưa tải được bản mới; đang giữ dữ liệu cũ.'
@@ -564,7 +561,6 @@ if TV_MODE:
     </style>''',unsafe_allow_html=True)
     now=datetime.now(VN)
     if 'tv_retry_at' not in st.session_state: st.session_state.tv_retry_at=now
-    # Nguồn URL có thể được chọn ở giao diện máy tính trước khi mở TV.
     source=st.session_state.get('saved_link') or TV_URL
     if st.session_state.get('tv_source')!=source:
         for key in ['tv_snapshot','tv_slot','tv_error']: st.session_state.pop(key,None)
@@ -594,7 +590,6 @@ if TV_MODE:
         st.error('Chưa tải được dữ liệu: '+st.session_state.get('tv_error',''))
         st.info('Ứng dụng tự thử lại sau 5 phút. Có thể quay lại chế độ máy tính để kiểm tra nguồn.')
         st.link_button('Về chế độ máy tính','?tv=0')
-    # Nút native nằm ngoài iframe: đổi chế độ qua Streamlit, không dùng điều hướng iframe.
     if st.button('Máy tính', key='tv_exit_desktop'):
         st.query_params['tv'] = '0'
         st.rerun()
@@ -605,6 +600,7 @@ if st.sidebar.button('📺 Mở chế độ TV Full HD',type='primary'):
     st.rerun()
 st.sidebar.caption('TV: tự chuyển 25 giây; tải mới 07:30–19:00 mỗi 30 phút. F11 để toàn màn hình.')
 
+# -------------------------------------------------------------
 # 1.5 HEADER VÀ Ô CHỌN NGÀY THAM CHIẾU
 # -------------------------------------------------------------
 h_col1, h_col2 = st.columns([4, 1])
@@ -619,9 +615,8 @@ with h_col2:
     datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date())
 
 # -------------------------------------------------------------
-# 2. TỐI ƯU HÓA: AUTO-FIX LINK CHỐNG LỖI 404 & CHỐNG CHẶN BOT
+# 2. THANH SIDEBAR TẢI FILE / DÁN LINK
 # -------------------------------------------------------------
-
 st.sidebar.header("📁 Cập nhật kế hoạch")
 
 if "saved_link" not in st.session_state:
@@ -661,13 +656,9 @@ else:
                 raw_file_bytes = content
                 status.update(label="Dữ liệu đã sẵn sàng!", state="complete")
 
-
-
 # -------------------------------------------------------------
-# 3. HÀM ĐỌC DỮ LIỆU & LẤY NGÀY NỐI ĐUÔI
+# 3. ĐỌC VÀ TIỀN XỬ LÝ DỮ LIỆU
 # -------------------------------------------------------------
-
-
 if raw_file_bytes is not None:
     df_raw, machine_free_dates, parsed_notes = load_and_preprocess_data(raw_file_bytes, str(ref_date))
     
@@ -686,18 +677,31 @@ if df_raw.empty:
 df_open = df_raw[~df_raw['Status'].astype(str).str.strip().str.lower().isin(['done', 'services'])].copy()
 
 # -------------------------------------------------------------
-# 5. BỘ LỌC TƯƠNG TÁC
+# 5. BỘ LỌC TƯƠNG TÁC (ĐÃ NÂNG CẤP CHỌN NHIỀU MÁY)
 # -------------------------------------------------------------
 f1, f2, f3, f4 = st.columns([1.5, 1.5, 1.5, 2.5])
-with f1: sel_cust = st.selectbox("Khách hàng", ['Tất cả'] + sorted(list(df_open['Customer'].unique())))
-with f2: sel_mach = st.selectbox("Máy", ['Tất cả'] + sorted(list(df_open['Machine Name'].unique())))
-with f3: sel_risk = st.selectbox("Mức rủi ro", ['Tất cả', 'Quá hạn', '< 7 ngày', '7–14 ngày', '14–21 ngày', 'An toàn'])
-with f4: search_q = st.text_input("Tìm MQL / PO / BV", placeholder="VD: NLA2608, HC_64...").strip().lower()
+with f1: 
+    sel_cust = st.selectbox("Khách hàng", ['Tất cả'] + sorted(list(df_open['Customer'].unique())))
+with f2: 
+    # Thay st.selectbox thành st.multiselect cho phép chọn nhiều máy
+    all_machines_list = sorted(list(df_open['Machine Name'].unique()))
+    sel_machs = st.multiselect("Máy", options=all_machines_list, default=[])
+with f3: 
+    sel_risk = st.selectbox("Mức rủi ro", ['Tất cả', 'Quá hạn', '< 7 ngày', '7–14 ngày', '14–21 ngày', 'An toàn'])
+with f4: 
+    search_q = st.text_input("Tìm MQL / PO / BV", placeholder="VD: NLA2608, HC_64...").strip().lower()
 
 df_filtered = df_open.copy()
-if sel_cust != 'Tất cả': df_filtered = df_filtered[df_filtered['Customer'] == sel_cust]
-if sel_mach != 'Tất cả': df_filtered = df_filtered[df_filtered['Machine Name'] == sel_mach]
-if sel_risk != 'Tất cả': df_filtered = df_filtered[df_filtered['Mức rủi ro'] == sel_risk]
+if sel_cust != 'Tất cả': 
+    df_filtered = df_filtered[df_filtered['Customer'] == sel_cust]
+
+# Lọc theo danh sách nhiều máy được chọn (Nếu danh sách rỗng thì hiểu là lấy Tất cả)
+if sel_machs: 
+    df_filtered = df_filtered[df_filtered['Machine Name'].isin(sel_machs)]
+
+if sel_risk != 'Tất cả': 
+    df_filtered = df_filtered[df_filtered['Mức rủi ro'] == sel_risk]
+
 if search_q:
     df_filtered = df_filtered[
         df_filtered['Job Order'].str.lower().str.contains(search_q, na=False) |
@@ -706,7 +710,7 @@ if search_q:
     ]
 
 # -------------------------------------------------------------
-# 6. KHỐI THẺ KPI & NÚT XUẤT EXCEL
+# 6. KHỐI THẺ KPI & NÚT XUẤT EXCEL (TẢI KPI + MACHINES AVAILABLE LIST)
 # -------------------------------------------------------------
 n_over = len(df_filtered[df_filtered['Mức rủi ro'] == 'Quá hạn'])
 n_cam  = len(df_filtered[df_filtered['Mức rủi ro'] == '< 7 ngày'])
@@ -730,10 +734,66 @@ def convert_summary_to_excel(df):
     with pd.ExcelWriter(output, engine='openpyxl') as writer: df.to_excel(writer, index=False, sheet_name='ThongKe_KPI')
     return output.getvalue()
 
-btn_col1, btn_col2 = st.columns([7, 2])
-with btn_col1: st.markdown("##### 📊 TỔNG QUAN CHỈ SỐ RỦI RO")
+@st.cache_data(show_spinner=False)
+def convert_machines_avail_to_excel(machines_list, free_dates_dict, details_dict):
+    rows = []
+    for m in machines_list:
+        group_name = get_machine_group(m)
+        raw_val = free_dates_dict.get(m, "")
+        
+        date_str = ""
+        if isinstance(raw_val, pd.Series):
+            raw_val = raw_val.iloc[0]
+            
+        if raw_val is not None and str(raw_val).strip() != '':
+            if isinstance(raw_val, (datetime, date, pd.Timestamp)):
+                date_str = raw_val.strftime('%d/%m/%Y')
+            else:
+                s_val = str(raw_val).strip()
+                if re.match(r'^\d{4}-\d{2}-\d{2}', s_val):
+                    try:
+                        date_str = pd.to_datetime(s_val[:10], errors='coerce', dayfirst=True).strftime('%d/%m/%Y')
+                    except:
+                        date_str = s_val[:10]
+                elif '-' in s_val:
+                    date_str = s_val.split('-')[-1].strip()
+                else:
+                    date_str = s_val
+                    
+        note_str = details_dict.get(m, {}).get("note", "")
+        
+        rows.append({
+            "Mã máy": m,
+            "Nhóm máy": group_name,
+            "Chọn": True,
+            "Ngày available": date_str,
+            "Ghi chú": note_str
+        })
+    df_out = pd.DataFrame(rows)
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine='openpyxl') as writer:
+        df_out.to_excel(writer, index=False, sheet_name='Machines_Available')
+    return output.getvalue()
+
+btn_col1, btn_col2, btn_col3 = st.columns([5, 2.5, 2.5])
+with btn_col1: 
+    st.markdown("##### 📊 TỔNG QUAN CHỈ SỐ RỦI RO")
 with btn_col2:
-    st.download_button(label="📥 Tải thống kê KPI (Excel)", data=convert_summary_to_excel(df_summary), file_name=f"ThongKe_KPI_{datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%Y%m%d_%H%M')}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", use_container_width=True)
+    st.download_button(
+        label="📥 Tải thống kê KPI (Excel)", 
+        data=convert_summary_to_excel(df_summary), 
+        file_name=f"ThongKe_KPI_{datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%Y%m%d_%H%M')}.xlsx", 
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 
+        use_container_width=True
+    )
+with btn_col3:
+    st.download_button(
+        label="📋 Machines Available List", 
+        data=convert_machines_avail_to_excel(FACTORY_MACHINES, machine_free_dates, MACHINE_DETAILS), 
+        file_name=f"Machines_Available_List_{datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).strftime('%Y%m%d_%H%M')}.xlsx", 
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 
+        use_container_width=True
+    )
 
 k1, k2, k3, k4, k5, k6 = st.columns(6)
 with k1: st.markdown(f'<div class="kpi-card kpi-red"><div class="kpi-title">Quá hạn</div><div class="kpi-value">{n_over}</div><div class="kpi-sub">{worst_txt}</div></div>', unsafe_allow_html=True)
@@ -782,9 +842,8 @@ with c_right:
         st.plotly_chart(fig_donut, use_container_width=True)
     else: st.info("Không có dữ liệu để hiển thị.")
 
-
 # -------------------------------------------------------------
-# 7.5 KHỐI BIỂU ĐỒ PARETO
+# 7.5 KHỐI BIỂU ĐỒ PARETO (TÍNH QTY CHUẨN THEO BẢN VẼ & ĐIỀU KIỆN MÁY/PO)
 # -------------------------------------------------------------
 st.markdown("---")
 st.markdown("##### 📈 Phân tích Pareto Khách hàng (Quy tắc 80/20)")
@@ -802,11 +861,36 @@ if not df_filtered.empty:
         legend=dict(orientation="h", yanchor="bottom", y=1.05, xanchor="right", x=1, bgcolor='rgba(0,0,0,0)'), margin=dict(l=10, r=10, t=50, b=10), height=320
     )
 
+    # Xử lý tính Qty chuẩn theo yêu cầu mới
     df_qty = df_filtered.copy()
-    df_qty['Qty_num'] = pd.to_numeric(df_qty['Qty'], errors='coerce').fillna(0)
-    df_pareto_qty = df_qty.groupby('Customer')['Qty_num'].sum().reset_index(name='Tổng Qty').sort_values(by='Tổng Qty', ascending=False)
+    mach_col = 'Machine Name'
+    po_col = 'PO'
+    drawing_col = next((c for c in df_qty.columns if 'drawing' in c.lower()), 'Drawing No.')
+    qty_col = next((c for c in df_qty.columns if 'qty' in c.lower() or 'số lượng' in c.lower()), 'Qty')
+
+    def filter_qty_row(row):
+        m = str(row.get(mach_col, '')).strip()
+        po = str(row.get(po_col, '')).strip()
+        # Nếu máy thuộc danh sách khai báo -> Giữ lại
+        if m in FACTORY_MACHINES:
+            return True
+        # Nếu máy không thuộc danh sách nhưng PO có thông tin -> Giữ lại
+        if po and po.lower() not in ['—', 'nan', 'none', '']:
+            return True
+        # Ngược lại thì bỏ qua
+        return False
+
+    df_qty_filtered = df_qty[df_qty.apply(filter_qty_row, axis=1)].copy()
+    df_qty_filtered['Qty_num'] = pd.to_numeric(df_qty_filtered[qty_col], errors='coerce').fillna(0)
+
+    # Lấy giá trị lớn nhất (max) theo từng bản vẽ độc lập (Drawing No.) cho mỗi Khách hàng
+    df_unique_drawing = df_qty_filtered.groupby(['Customer', drawing_col])['Qty_num'].max().reset_index(name='Max_Qty')
+    
+    # Tổng hợp số lượng chuẩn sau khi đã lấy max theo bản vẽ
+    df_pareto_qty = df_unique_drawing.groupby('Customer')['Max_Qty'].sum().reset_index(name='Tổng Qty').sort_values(by='Tổng Qty', ascending=False)
     df_pareto_qty = df_pareto_qty[df_pareto_qty['Tổng Qty'] > 0]
-    df_pareto_qty['Lũy kế (%)'] = df_pareto_qty['Tổng Qty'].cumsum() / df_pareto_qty['Tổng Qty'].sum() * 100
+    if not df_pareto_qty.empty:
+        df_pareto_qty['Lũy kế (%)'] = df_pareto_qty['Tổng Qty'].cumsum() / df_pareto_qty['Tổng Qty'].sum() * 100
 
     fig_p2 = go.Figure()
     if not df_pareto_qty.empty:
@@ -870,7 +954,6 @@ if 'Start' in df_filtered.columns and not df_filtered.empty:
         fig_gantt.update_yaxes(autorange="reversed", categoryorder="array", categoryarray=FACTORY_MACHINES, title="", tickfont=dict(size=14, weight="bold"))
         fig_gantt.update_xaxes(title="Trục thời gian")
         
-        # Thêm tiêu đề vào trực tiếp trong khung biểu đồ Plotly để hiển thị khi Fullscreen
         fig_gantt.update_layout(
             title=dict(
                 text="📅 Lịch trình chạy máy ",
@@ -878,7 +961,7 @@ if 'Start' in df_filtered.columns and not df_filtered.empty:
                 x=0.0,
                 y=1.
             ),
-            height=max(450, len(FACTORY_MACHINES) * 38), 
+            height=max(450, len(FACTORY_MACHINES) * 40), 
             margin=dict(l=10, r=10, t=50, b=10), 
             showlegend=True, 
             legend_title_text='Mức rủi ro'
@@ -888,7 +971,7 @@ if 'Start' in df_filtered.columns and not df_filtered.empty:
         format_weekly_gantt(fig_gantt, ref_date)
         fig_gantt.update_layout(margin=dict(l=15,r=170,t=50,b=40), legend=dict(orientation='v',x=1.02,xanchor='left',y=.92,yanchor='top',title_text=''))
         st.plotly_chart(fig_gantt, use_container_width=True)
-    else: st.info("⚠️️ Không có dữ liệu lịch chạy hợp lệ để vẽ biểu đồ.")
+    else: st.info("⚠ Không có dữ liệu lịch chạy hợp lệ để vẽ biểu đồ.")
 else: st.error("❌ Không tìm thấy cột chứa dữ liệu ngày tháng trong file Excel của bạn.")
 
 st.markdown("---")
