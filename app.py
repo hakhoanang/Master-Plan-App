@@ -104,11 +104,30 @@ def fetch_excel_from_url(gsheet_url_param):
         return None, f"Lỗi mạng: {e}"
 
 FACTORY_MACHINES = [
-    "SG-MB01", "SG-MA02", "SG-MB03", "SG-MA06", "SG-MB06", "SG-MA07", "SG-MB07", 
-    "SG-MA01", "SG-MB02", "SG-MA03", "SG-MA05", "SG-MB05", "SG-MA08", "SG-MB08", 
-    "SG-MA04", "SG-MB04", "SG-TC02", "SG-TD02", "SG-TC03", "SG-TC01", "SG-TD01", 
-    "SG-GD01", "SG-GD02", "SG-WCTQ"
+    "SG-MA02", "SG-MA03", "SG-MB06", "SG-MB08",
+    "SG-MA01", "SG-MB03", "SG-MA05", "SG-MB07",
+    "SG-MB01", "SG-MB05", "SG-MA06", "SG-MA08",
+    "SG-MB02", "SG-MA04", "SG-MB04", "SG-MA07",
+    "SG-TC01", "SG-TD01", "SG-TC02", "SG-TD02",
+    "SG-TC03", "SG-GD01", "SG-GD02", "SG-WCTQ"
 ]
+
+MACHINE_TAGS = {
+    "SG-MA02": "Al-S", "SG-MA03": "Al-S", "SG-MB06": "Al-S", "SG-MB08": "Al-S",
+    "SG-MA01": "Fe-S", "SG-MB03": "Fe-S", "SG-MA05": "Fe-S", "SG-MB07": "Fe-S",
+    "SG-MB01": "Fe-L", "SG-MB05": "Fe-L", "SG-MA06": "Fe-L", "SG-MA08": "Fe-L",
+    "SG-MB02": "Al-L", "SG-MA04": "Al-L", "SG-MB04": "Al-L", "SG-MA07": "Al-L",
+    "SG-TC01": "A-S",  "SG-TD01": "A-L",  "SG-TC02": "A-S",  "SG-TD02": "A-S",
+    "SG-TC03": "A-S",  "SG-GD01": "A",    "SG-GD02": "A",    "SG-WCTQ": "A"
+}
+
+def format_gantt_machine_label(m_code):
+    tag = MACHINE_TAGS.get(m_code, "")
+    if not tag:
+        return m_code
+    code_col = m_code.ljust(8, "\u00A0")
+    tag_col = tag.ljust(4, "\u00A0")
+    return f"{code_col}\u00A0\u00A0{tag_col}"
 
 MACHINE_DETAILS = {
     "SG-MA01": {"a": "TIÊN", "b": "VŨ", "note": ""}, "SG-MA02": {"a": "HẢI", "b": "TRẠNG", "note": ""},
@@ -126,36 +145,57 @@ MACHINE_DETAILS = {
 }
 
 def parse_gantt_dates(val, ref_year):
-    if isinstance(val, pd.Series): 
+    if isinstance(val, pd.Series):
         val = val.iloc[0]
-        
-    if pd.isna(val): return pd.NaT, pd.NaT
+
+    if pd.isna(val):
+        return pd.NaT, pd.NaT
+    if isinstance(val, (datetime, date, pd.Timestamp)):
+        ts = pd.to_datetime(val, errors='coerce')
+        return ts, ts
+
     s = str(val).strip()
-    if not s: return pd.NaT, pd.NaT
-    if isinstance(val, (datetime, date)): return pd.to_datetime(val), pd.to_datetime(val)
+    if not s:
+        return pd.NaT, pd.NaT
+
+    for fmt in ("%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y"):
+        dt_fmt = pd.to_datetime(s, format=fmt, errors='coerce')
+        if pd.notna(dt_fmt):
+            return dt_fmt, dt_fmt
+
+    dt_any = pd.to_datetime(s, dayfirst=True, errors='coerce')
+    if pd.notna(dt_any) and re.search(r'\d{1,2}[/-]\d{1,2}[/-]\d{2,4}', s):
+        return dt_any, dt_any
+
     try:
         if '-' in s:
             p1, p2 = s.split('-')[:2]
             p1, p2 = p1.strip(), p2.strip()
             m_p2 = re.search(r'(\d{1,2})/(\d{1,2})', p2)
-            if m_p2: d2, m2 = int(m_p2.group(1)), int(m_p2.group(2))
-            else: d2, m2 = int(re.sub(r'\D', '', p2)), datetime.now().month
+            if m_p2:
+                d2, m2 = int(m_p2.group(1)), int(m_p2.group(2))
+            else:
+                d2, m2 = int(re.sub(r'\D', '', p2)), datetime.now().month
             m_p1 = re.search(r'(\d{1,2})/(\d{1,2})', p1)
-            if m_p1: d1, m1 = int(m_p1.group(1)), int(m_p1.group(2))
-            else: d1, m1 = int(re.sub(r'\D', '', p1)), m2 
+            if m_p1:
+                d1, m1 = int(m_p1.group(1)), int(m_p1.group(2))
+            else:
+                d1, m1 = int(re.sub(r'\D', '', p1)), m2
             start_dt = pd.Timestamp(year=ref_year, month=m1, day=d1)
             end_dt = pd.Timestamp(year=ref_year, month=m2, day=d2)
-            if end_dt < start_dt: end_dt = end_dt.replace(year=ref_year + 1)
+            if end_dt < start_dt:
+                end_dt = end_dt.replace(year=ref_year + 1)
             return start_dt, end_dt
-        else: 
+        else:
             m_s = re.search(r'(\d{1,2})/(\d{1,2})', s)
             if m_s:
                 dt = pd.Timestamp(year=ref_year, month=int(m_s.group(2)), day=int(m_s.group(1)))
                 return dt, dt
             elif re.match(r'^\d{4}-\d{2}-\d{2}', s):
-                dt = pd.to_datetime(s[:10], errors='coerce', dayfirst=True)
+                dt = pd.to_datetime(s, dayfirst=True, errors='coerce')
                 return dt, dt
-    except: pass
+    except Exception:
+        pass
     return pd.NaT, pd.NaT
 
 @st.cache_data(show_spinner=False)
@@ -190,7 +230,10 @@ def load_and_preprocess_data(file_source_bytes, ref_dt_str):
             
     for sname, h_idx, ws in configs:
         if sname in xls.sheet_names:
-            df = pd.read_excel(xls, sheet_name=sname, header=h_idx)
+            # Tự dò dòng tiêu đề (chứa 'Machine Name') vì sheet hay bị chèn/xoá dòng phía trên; h_idx chỉ là dự phòng
+            head = pd.read_excel(xls, sheet_name=sname, header=None, nrows=20)
+            found = [i for i in range(len(head)) if head.iloc[i].astype(str).str.strip().eq('Machine Name').any()]
+            df = pd.read_excel(xls, sheet_name=sname, header=found[0] if found else h_idx)
             df.columns = [str(c).replace('\n', ' ').strip() for c in df.columns]
             
             new_cols = []
@@ -258,12 +301,18 @@ def load_and_preprocess_data(file_source_bytes, ref_dt_str):
 
     res['Mức rủi ro'] = res.apply(classify_risk, axis=1)
     
-    if date_col and 'End_Time_Raw' in res.columns:
-        parsed_dates = res[date_col].apply(lambda x: parse_gantt_dates(x, ref_dt_val.year))
-        res['Start'] = [p[0] for p in parsed_dates]
+    if date_col_final and 'End_Time_Raw' in res.columns:
+        parsed_starts = res[date_col_final].apply(lambda x: parse_gantt_dates(x, ref_dt_val.year)[0])
         parsed_ends = res['End_Time_Raw'].apply(lambda x: parse_gantt_dates(x, ref_dt_val.year)[0])
-        res['End'] = parsed_ends.combine_first(pd.Series([p[1] for p in parsed_dates], index=res.index))
-        res.loc[res['Start'] == res['End'], 'End'] += pd.Timedelta(hours=23, minutes=59)
+
+        res['Start'] = parsed_starts
+        res['End'] = parsed_ends.combine_first(parsed_starts)
+
+        invalid_end = res['Start'].notna() & (res['End'].isna() | (res['End'] < res['Start']))
+        res.loc[invalid_end, 'End'] = res.loc[invalid_end, 'Start']
+
+        same_point = res['Start'].notna() & res['End'].notna() & (res['Start'] == res['End'])
+        res.loc[same_point, 'End'] = res.loc[same_point, 'End'] + pd.Timedelta(hours=23, minutes=59)
         res['Mã rút gọn'] = res['Job Order'].astype(str).str[:3].str.upper()
 
     return res, free_dates, dynamic_notes
@@ -463,11 +512,14 @@ def tv_document(snapshot, error=''):
                 gantt=pd.concat([gantt,pd.DataFrame([{'Machine Name':machine,'Start':pd.Timestamp(snapshot['ref']),
                   'End':pd.Timestamp(snapshot['ref'])+pd.Timedelta(minutes=1),'Mức rủi ro':'Thiếu hạn',
                   'Mã rút gọn':' ','Job Order':'Chưa xếp lịch'}])],ignore_index=True)
-        fig=px.timeline(gantt,x_start='Start',x_end='End',y='Machine Name',color='Mức rủi ro',
+        gantt['Gantt_Y'] = gantt['Machine Name'].map(format_gantt_machine_label)
+        gantt_order = [format_gantt_machine_label(m) for m in machines]
+        fig=px.timeline(gantt,x_start='Start',x_end='End',y='Gantt_Y',color='Mức rủi ro',
             text='Mã rút gọn',hover_name='Job Order',color_discrete_map=TV_COLORS,
-            category_orders={'Machine Name':machines,'Mức rủi ro':risks})
+            category_orders={'Gantt_Y':gantt_order,'Mức rủi ro':risks})
         fig.update_yaxes(autorange='reversed',title='',categoryorder='array',
-            categoryarray=machines,tickmode='array',tickvals=machines,tickfont=dict(size=23))
+            categoryarray=gantt_order,tickmode='array',tickvals=gantt_order,
+            tickfont=dict(family="Consolas, 'Courier New', monospace",size=23))
         fig.update_traces(textfont=dict(size=20,color='white'),textposition='inside')
         format_weekly_gantt(fig, snapshot['ref'])
         chart('Lịch trình chạy máy — Toàn bộ 24 máy',fig)
@@ -683,7 +735,6 @@ f1, f2, f3, f4 = st.columns([1.5, 1.5, 1.5, 2.5])
 with f1: 
     sel_cust = st.selectbox("Khách hàng", ['Tất cả'] + sorted(list(df_open['Customer'].unique())))
 with f2: 
-    # Thay st.selectbox thành st.multiselect cho phép chọn nhiều máy
     all_machines_list = sorted(list(df_open['Machine Name'].unique()))
     sel_machs = st.multiselect("Máy", options=all_machines_list, default=[])
 with f3: 
@@ -695,7 +746,6 @@ df_filtered = df_open.copy()
 if sel_cust != 'Tất cả': 
     df_filtered = df_filtered[df_filtered['Customer'] == sel_cust]
 
-# Lọc theo danh sách nhiều máy được chọn (Nếu danh sách rỗng thì hiểu là lấy Tất cả)
 if sel_machs: 
     df_filtered = df_filtered[df_filtered['Machine Name'].isin(sel_machs)]
 
@@ -861,7 +911,6 @@ if not df_filtered.empty:
         legend=dict(orientation="h", yanchor="bottom", y=1.05, xanchor="right", x=1, bgcolor='rgba(0,0,0,0)'), margin=dict(l=10, r=10, t=50, b=10), height=320
     )
 
-    # Xử lý tính Qty chuẩn theo yêu cầu mới
     df_qty = df_filtered.copy()
     mach_col = 'Machine Name'
     po_col = 'PO'
@@ -871,22 +920,16 @@ if not df_filtered.empty:
     def filter_qty_row(row):
         m = str(row.get(mach_col, '')).strip()
         po = str(row.get(po_col, '')).strip()
-        # Nếu máy thuộc danh sách khai báo -> Giữ lại
         if m in FACTORY_MACHINES:
             return True
-        # Nếu máy không thuộc danh sách nhưng PO có thông tin -> Giữ lại
         if po and po.lower() not in ['—', 'nan', 'none', '']:
             return True
-        # Ngược lại thì bỏ qua
         return False
 
     df_qty_filtered = df_qty[df_qty.apply(filter_qty_row, axis=1)].copy()
     df_qty_filtered['Qty_num'] = pd.to_numeric(df_qty_filtered[qty_col], errors='coerce').fillna(0)
 
-    # Lấy giá trị lớn nhất (max) theo từng bản vẽ độc lập (Drawing No.) cho mỗi Khách hàng
     df_unique_drawing = df_qty_filtered.groupby(['Customer', drawing_col])['Qty_num'].max().reset_index(name='Max_Qty')
-    
-    # Tổng hợp số lượng chuẩn sau khi đã lấy max theo bản vẽ
     df_pareto_qty = df_unique_drawing.groupby('Customer')['Max_Qty'].sum().reset_index(name='Tổng Qty').sort_values(by='Tổng Qty', ascending=False)
     df_pareto_qty = df_pareto_qty[df_pareto_qty['Tổng Qty'] > 0]
     if not df_pareto_qty.empty:
@@ -944,14 +987,23 @@ if 'Start' in df_filtered.columns and not df_filtered.empty:
     if not df_gantt.empty:
         df_gantt['Machine Name'] = pd.Categorical(df_gantt['Machine Name'], categories=FACTORY_MACHINES, ordered=True)
         df_gantt = df_gantt.sort_values(by=['Machine Name', 'Start'])
+        df_gantt['Gantt_Y'] = df_gantt['Machine Name'].astype(str).map(format_gantt_machine_label)
+        gantt_y_order = [format_gantt_machine_label(m) for m in FACTORY_MACHINES]
         
         fig_gantt = px.timeline(
-            df_gantt, x_start='Start', x_end='End', y='Machine Name', color='Mức rủi ro', color_discrete_map=color_map,
-            hover_name='Job Order', hover_data={'Customer': True, 'Status': True, 'Qty': True, 'Mã rút gọn': False, 'Mức rủi ro': False, 'Machine Name': False},
-            text='Mã rút gọn', category_orders={"Machine Name": FACTORY_MACHINES, "Mức rủi ro": risk_order}
+            df_gantt, x_start='Start', x_end='End', y='Gantt_Y', color='Mức rủi ro', color_discrete_map=color_map,
+            hover_name='Job Order', hover_data={'Machine Name': True, 'Customer': True, 'Status': True, 'Qty': True, 'Mã rút gọn': False, 'Mức rủi ro': False, 'Gantt_Y': False},
+            text='Mã rút gọn', category_orders={"Gantt_Y": gantt_y_order, "Mức rủi ro": risk_order}
         )
         
-        fig_gantt.update_yaxes(autorange="reversed", categoryorder="array", categoryarray=FACTORY_MACHINES, title="", tickfont=dict(size=14, weight="bold"))
+        fig_gantt.update_yaxes(
+            autorange="reversed",
+            categoryorder="array",
+            categoryarray=gantt_y_order,
+            title="",
+            automargin=True,
+            tickfont=dict(family="Consolas, 'Courier New', monospace", size=14, weight="bold")
+        )
         fig_gantt.update_xaxes(title="Trục thời gian")
         
         fig_gantt.update_layout(
@@ -962,14 +1014,14 @@ if 'Start' in df_filtered.columns and not df_filtered.empty:
                 y=1.
             ),
             height=max(450, len(FACTORY_MACHINES) * 40), 
-            margin=dict(l=10, r=10, t=50, b=10), 
+            margin=dict(l=15, r=170, t=50, b=40), 
             showlegend=True, 
-            legend_title_text='Mức rủi ro'
+            legend_title_text='',
+            legend=dict(orientation='v', x=1.02, xanchor='left', y=.92, yanchor='top')
         )
         
         fig_gantt.update_traces(textfont=dict(size=14, color='white', weight='bold'), textposition='inside', insidetextanchor='middle')
         format_weekly_gantt(fig_gantt, ref_date)
-        fig_gantt.update_layout(margin=dict(l=15,r=170,t=50,b=40), legend=dict(orientation='v',x=1.02,xanchor='left',y=.92,yanchor='top',title_text=''))
         st.plotly_chart(fig_gantt, use_container_width=True)
     else: st.info("⚠ Không có dữ liệu lịch chạy hợp lệ để vẽ biểu đồ.")
 else: st.error("❌ Không tìm thấy cột chứa dữ liệu ngày tháng trong file Excel của bạn.")
