@@ -1022,7 +1022,32 @@ if 'Start' in df_filtered.columns and not df_filtered.empty:
         
         fig_gantt.update_traces(textfont=dict(size=14, color='white', weight='bold'), textposition='inside', insidetextanchor='middle')
         format_weekly_gantt(fig_gantt, ref_date)
-        st.plotly_chart(fig_gantt, use_container_width=True)
+
+        # Zoom ngang: lăn chuột phóng to/thu nhỏ trục thời gian, khoá trục máy; kéo chuột để di chuyển
+        fig_gantt.update_yaxes(fixedrange=True)
+        fig_gantt.update_xaxes(
+            tickmode='auto', nticks=16,
+            tickformatstops=[
+                dict(dtickrange=[None, 6*60*60*1000], value='%d/%m %H:%M'),
+                dict(dtickrange=[6*60*60*1000, None], value='%d %b'),
+            ])
+        fig_gantt.update_layout(dragmode='pan')
+
+        # Đường nét đứt mảnh tại cuối ngày cuối cùng của mỗi tháng (= 00:00 ngày 1 tháng sau)
+        x_min = pd.to_datetime(df_gantt['Start']).min()
+        x_max = pd.to_datetime(df_gantt['End']).max()
+        if pd.notna(x_min) and pd.notna(x_max):
+            for m_end in pd.date_range(x_min.normalize(), x_max + pd.offsets.MonthEnd(1), freq='MS'):
+                if m_end <= x_min: continue
+                last_day = m_end - pd.Timedelta(days=1)
+                fig_gantt.add_shape(type='line', xref='x', yref='paper', x0=m_end, x1=m_end, y0=0, y1=1,
+                                    line=dict(color='rgba(148,163,184,0.8)', width=1, dash='dash'), layer='above')
+                fig_gantt.add_annotation(x=m_end, y=1, xref='x', yref='paper', yanchor='bottom', showarrow=False,
+                                         text=last_day.strftime('%d/%m'), font=dict(size=11, color='#94a3b8'))
+
+        st.caption("🔍 Lăn chuột trên biểu đồ để phóng to/thu nhỏ theo thời gian · Kéo chuột để di chuyển · Nhấp đúp để về toàn cảnh")
+        st.plotly_chart(fig_gantt, use_container_width=True,
+                        config={'scrollZoom': True, 'displaylogo': False, 'doubleClick': 'reset'})
     else: st.info("⚠ Không có dữ liệu lịch chạy hợp lệ để vẽ biểu đồ.")
 else: st.error("❌ Không tìm thấy cột chứa dữ liệu ngày tháng trong file Excel của bạn.")
 
